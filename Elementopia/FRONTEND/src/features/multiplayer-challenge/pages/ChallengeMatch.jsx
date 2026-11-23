@@ -359,7 +359,11 @@ function TeamColumn({ label, team, players, size, me, onSwitch, accent }) {
 const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
 
   function Match({ room, players, me }) {
-    const puzzle = room.puzzle?.questions ? room.puzzle.questions[room.puzzle.currentQuestionIndex] : room.puzzle;
+    const roundItem = room.puzzle?.questions ? room.puzzle.questions[room.puzzle.currentQuestionIndex] : room.puzzle;
+    const myTeam = me?.team ?? "A";
+    const oppTeam = myTeam === "A" ? "B" : "A";
+    const puzzle = (myTeam === "B" && roundItem?.B) ? roundItem.B : (roundItem?.A || roundItem);
+    const oppPuzzle = (myTeam === "B" && roundItem?.A) ? roundItem.A : (roundItem?.B || null);
     const [countdownLeft, setCountdownLeft] = useState(3);
     const [unlocked, setUnlocked] = useState(false);
     const [progress, setProgress] = useState([]);
@@ -403,8 +407,7 @@ const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
       setUsedIndices([]);
     }, [room.started_at, room.puzzle?.currentQuestionIndex]);
 
-    const myTeam = me?.team ?? null;
-    const oppTeam = myTeam === "A" ? "B" : "A";
+
     const oppDoneCount = players.filter((p) => p.team === oppTeam && p.finished_at).length;
     const oppSize = room.team_size;
     const oppAllDone = oppDoneCount > 0 && oppDoneCount === oppSize;
@@ -466,9 +469,18 @@ const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
             <p className="text-[9px] text-white/40 font-mono capitalize">Difficulty: {room.puzzle?.difficulty || "medium"}</p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-widest text-white/50 font-mono">TARGET COMPOUND</p>
+            <p className="text-[10px] uppercase tracking-widest text-white/50 font-mono">
+              TARGET COMPOUND {me?.team ? `(TEAM ${me.team})` : ""}
+            </p>
             <h2 className="text-2xl font-bold text-white text-glow-magenta">{puzzle.target}</h2>
             <p className="text-[9px] text-white/40 font-mono">{puzzle.targetName} · {puzzle.optimalSteps} steps</p>
+            {oppPuzzle && oppPuzzle.target !== puzzle.target && (
+              <div className="mt-1.5 flex items-center justify-center gap-1.5 text-[9px] font-mono text-cyan-300 bg-cyan-950/50 px-2 py-0.5 rounded-full border border-cyan-800/40 inline-flex mx-auto">
+                <span className="text-white/50">Opponent Target:</span>
+                <span className="font-bold text-white">{oppPuzzle.target}</span>
+                <span className="text-white/60">({oppPuzzle.targetName})</span>
+              </div>
+            )}
           </div>
           <div className="text-right">
             <p className="text-[10px] uppercase tracking-widest text-white/50 font-mono">SCOREBOARD</p>
@@ -618,22 +630,23 @@ const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
     const reviewedCompounds = useMemo(() => {
       const matchQuestions = room.puzzle?.questions || [];
       return matchQuestions.map((q, idx) => {
-        const formula = q.target;
+        const pz = (me?.team === "B" && q.B) ? q.B : (q.A || q);
+        const formula = pz.target;
         const comp = compoundElements.find(
-          (c) => c.Symbol.toLowerCase() === formula.toLowerCase() || c.NAME.toLowerCase() === q.targetName?.toLowerCase()
+          (c) => c.Symbol.toLowerCase() === formula.toLowerCase() || c.NAME.toLowerCase() === pz.targetName?.toLowerCase()
         );
         return {
           round: idx + 1,
-          name: comp?.NAME || q.targetName,
-          symbol: comp?.Symbol || q.target,
+          name: comp?.NAME || pz.targetName,
+          symbol: comp?.Symbol || pz.target,
           bondType: comp?.BondType || "Covalent Bond",
           description: comp?.Description || "Stable chemical compound formed under stoichiometric valence balance.",
           uses: Array.isArray(comp?.Uses) ? comp.Uses.join(", ") : (comp?.Uses || "Essential biochemical and industrial applications."),
-          elements: comp?.Elements ? comp.Elements.join(", ") : q.sequence.join(", "),
+          elements: comp?.Elements ? comp.Elements.join(", ") : pz.sequence.join(", "),
           realWorld: comp?.RealWorldApplication || "Demonstrates core octet rule and electron pairing in real-world environments."
         };
       });
-    }, [room.puzzle?.questions]);
+    }, [room.puzzle?.questions, me?.team]);
 
     const activeCompound = reviewedCompounds[activeReviewIdx] || reviewedCompounds[0];
 

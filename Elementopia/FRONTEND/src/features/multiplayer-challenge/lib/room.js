@@ -150,18 +150,46 @@ export async function startMatch(code) {
   const difficulty = meta.difficulty || "medium";
   const maxQuestions = meta.maxQuestions || 3;
 
-  // Generate distinct questions
+  // Generate distinct questions for both Team A and Team B per round
   const questions = [];
-  const seenIds = new Set();
+  const seenIdsA = new Set();
+  const seenIdsB = new Set();
   for (let i = 0; i < maxQuestions; i++) {
-    let puzzle = null;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const qSeed = Math.floor(Math.random() * 1_000_000);
-      puzzle = generatePuzzle(qSeed, difficulty);
-      if (!seenIds.has(puzzle.id)) break;
+    let puzzleA = null;
+    let puzzleB = null;
+
+    // Pick puzzle for Team A
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const qSeedA = Math.floor(Math.random() * 1_000_000);
+      puzzleA = generatePuzzle(qSeedA, difficulty);
+      if (!seenIdsA.has(puzzleA.id)) break;
     }
-    seenIds.add(puzzle.id);
-    questions.push(puzzle);
+    seenIdsA.add(puzzleA.id);
+
+    // Pick puzzle for Team B (distinct from Team A in this round)
+    for (let attempt = 0; attempt < 15; attempt++) {
+      const qSeedB = Math.floor(Math.random() * 1_000_000);
+      puzzleB = generatePuzzle(qSeedB, difficulty);
+      if (puzzleB.id !== puzzleA.id && !seenIdsB.has(puzzleB.id)) break;
+    }
+    if (!puzzleB || puzzleB.id === puzzleA.id) {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const qSeedB = Math.floor(Math.random() * 1_000_000);
+        const candidate = generatePuzzle(qSeedB, difficulty);
+        if (candidate.id !== puzzleA.id) {
+          puzzleB = candidate;
+          break;
+        }
+      }
+    }
+    if (puzzleB) seenIdsB.add(puzzleB.id);
+
+    questions.push({
+      round: i + 1,
+      A: puzzleA,
+      B: puzzleB || puzzleA,
+      ...puzzleA
+    });
   }
 
   const startAt = new Date(Date.now() + 3500).toISOString();
