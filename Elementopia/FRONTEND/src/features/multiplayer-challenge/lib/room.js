@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { autoNickname, getSessionId } from "@/features/auth-user/lib/session";
-import { generatePuzzle } from "@/features/resonance-puzzle/lib/puzzles";
+import { generatePairedPuzzles } from "@/features/resonance-puzzle/lib/puzzles";
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 function genCode(len = 5) {
@@ -155,39 +155,12 @@ export async function startMatch(code) {
   const seenIdsA = new Set();
   const seenIdsB = new Set();
   for (let i = 0; i < maxQuestions; i++) {
-    let puzzleA = null;
-    let puzzleB = null;
-
-    // Pick puzzle for Team A
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const qSeedA = Math.floor(Math.random() * 1_000_000);
-      puzzleA = generatePuzzle(qSeedA, difficulty);
-      if (!seenIdsA.has(puzzleA.id)) break;
-    }
-    seenIdsA.add(puzzleA.id);
-
-    // Pick puzzle for Team B (distinct from Team A in this round)
-    for (let attempt = 0; attempt < 15; attempt++) {
-      const qSeedB = Math.floor(Math.random() * 1_000_000);
-      puzzleB = generatePuzzle(qSeedB, difficulty);
-      if (puzzleB.id !== puzzleA.id && !seenIdsB.has(puzzleB.id)) break;
-    }
-    if (!puzzleB || puzzleB.id === puzzleA.id) {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        const qSeedB = Math.floor(Math.random() * 1_000_000);
-        const candidate = generatePuzzle(qSeedB, difficulty);
-        if (candidate.id !== puzzleA.id) {
-          puzzleB = candidate;
-          break;
-        }
-      }
-    }
-    if (puzzleB) seenIdsB.add(puzzleB.id);
+    const { puzzleA, puzzleB } = generatePairedPuzzles(difficulty, seenIdsA, seenIdsB);
 
     questions.push({
       round: i + 1,
       A: puzzleA,
-      B: puzzleB || puzzleA,
+      B: puzzleB,
       ...puzzleA
     });
   }

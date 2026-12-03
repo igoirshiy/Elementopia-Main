@@ -189,7 +189,7 @@ export default function ResonanceSetup() {
                 n="03"
                 icon={<FlaskConical className="h-5 w-5" />}
                 title="Race to Compound"
-                body="A 3-second countdown drops a synchronized puzzle. Same elements, same target — pure skill."
+                body="A 3-second countdown starts each round. Distinct targets of matched difficulty — pure speed and skill."
                 tag="UC-3.2"
               />
               <Step

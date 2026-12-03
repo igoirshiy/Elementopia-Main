@@ -78,22 +78,12 @@ function mulberry32(a) {
   };
 }
 
-export function generatePuzzle(seed, difficulty = "easy") {
-  const s = seed ?? Math.floor(Math.random() * 1_000_000);
-  const rand = mulberry32(s);
-  
-  // Filter POOL by difficulty, default to easy if not matched or pool empty
-  const normDifficulty = (difficulty ?? "easy").toLowerCase();
-  const poolByDifficulty = POOL.filter((p) => p.difficulty === normDifficulty);
-  const activePool = poolByDifficulty.length > 0 ? poolByDifficulty : POOL;
-  
-  const base = activePool[Math.floor(rand() * activePool.length)];
-  
+function buildPuzzleInstance(base, s, rand) {
   // Build inventory: required atoms + decoys, shuffled deterministically.
   const decoyPool = ["H", "O", "C", "N", "Na", "Cl", "S", "Fe", "K", "Mg", "F", "Li", "P"];
   const inventory = [...base.sequence];
   const targetInventorySize = Math.max(8, base.sequence.length + 2);
-  
+
   while (inventory.length < targetInventorySize) {
     inventory.push(decoyPool[Math.floor(rand() * decoyPool.length)]);
   }
@@ -103,4 +93,68 @@ export function generatePuzzle(seed, difficulty = "easy") {
     [inventory[i], inventory[j]] = [inventory[j], inventory[i]];
   }
   return { ...base, seed: s, inventory };
+}
+
+function getPoolByDifficulty(difficulty = "easy") {
+  const normDifficulty = (difficulty ?? "easy").toLowerCase();
+  const poolByDifficulty = POOL.filter((p) => p.difficulty === normDifficulty);
+  return poolByDifficulty.length > 0 ? poolByDifficulty : POOL;
+}
+
+export function generatePuzzle(seed, difficulty = "easy") {
+  const s = seed ?? Math.floor(Math.random() * 1_000_000);
+  const rand = mulberry32(s);
+  const activePool = getPoolByDifficulty(difficulty);
+  const base = activePool[Math.floor(rand() * activePool.length)];
+  return buildPuzzleInstance(base, s, rand);
+}
+
+/**
+ * Generates two distinct compounds of matching difficulty (and matched step length
+ * whenever available in the difficulty pool) for asymmetrical 1v1 rounds.
+ */
+export function generatePairedPuzzles(difficulty = "easy", seenIdsA = new Set(), seenIdsB = new Set()) {
+  const activePool = getPoolByDifficulty(difficulty);
+  const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+  const unseenA = activePool.filter((p) => !seenIdsA.has(p.id));
+  const baseA = pickRandom(unseenA.length > 0 ? unseenA : activePool);
+  seenIdsA.add(baseA.id);
+
+  const otherThanA = activePool.filter((p) => p.id !== baseA.id);
+  let baseB = baseA;
+
+  if (otherThanA.length > 0) {
+    const sameStepsUnseenB = otherThanA.filter(
+      (p) => p.optimalSteps === baseA.optimalSteps && !seenIdsB.has(p.id)
+    );
+    const unseenB = otherThanA.filter((p) => !seenIdsB.has(p.id));
+    const sameStepsAny = otherThanA.filter((p) => p.optimalSteps === baseA.optimalSteps);
+
+    if (sameStepsUnseenB.length > 0) {
+      baseB = pickRandom(sameStepsUnseenB);
+    } else if (unseenB.length > 0) {
+      const minDelta = Math.min(...unseenB.map((p) => Math.abs(p.optimalSteps - baseA.optimalSteps)));
+      const closestUnseenB = unseenB.filter(
+        (p) => Math.abs(p.optimalSteps - baseA.optimalSteps) === minDelta
+      );
+      baseB = pickRandom(closestUnseenB);
+    } else if (sameStepsAny.length > 0) {
+      baseB = pickRandom(sameStepsAny);
+    } else {
+      const minDelta = Math.min(...otherThanA.map((p) => Math.abs(p.optimalSteps - baseA.optimalSteps)));
+      const closestAny = otherThanA.filter(
+        (p) => Math.abs(p.optimalSteps - baseA.optimalSteps) === minDelta
+      );
+      baseB = pickRandom(closestAny);
+    }
+    seenIdsB.add(baseB.id);
+  }
+
+  const seedA = Math.floor(Math.random() * 1_000_000);
+  const seedB = Math.floor(Math.random() * 1_000_000);
+  return {
+    puzzleA: buildPuzzleInstance(baseA, seedA, mulberry32(seedA)),
+    puzzleB: buildPuzzleInstance(baseB, seedB, mulberry32(seedB)),
+  };
 }

@@ -36,54 +36,87 @@ export default function ChallengeMatch() {
 
   useEffect(() => {
     let active = true;
+    let channel = null;
+
     (async () => {
       const { data: r } = await supabase.from("rooms").select("*").eq("code", code).maybeSingle();
       if (!active) return;
       setRoom(r);
-      if (r) {
-        const { data: ps } = await supabase.from("room_players").select("*").eq("room_id", r.id).order("joined_at");
-        if (active) setPlayers(ps ?? []);
+
+      if (!r) {
+        setLoading(false);
+        return;
       }
+
+      const { data: ps } = await supabase
+        .from("room_players")
+        .select("*")
+        .eq("room_id", r.id)
+        .order("joined_at");
+      if (!active) return;
+      setPlayers(ps ?? []);
       setLoading(false);
-    })();
-    const channel = supabase
-      .channel(`room:${code}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "rooms", filter: `code=eq.${code}` },
-        (payload) => {
-          const next = (payload.new ?? null);
-          if (next) {
-            if (payload.commit_timestamp) {
-              window.__serverTimeOffset = new Date(payload.commit_timestamp).getTime() - Date.now();
+
+      channel = supabase
+        .channel(`room:${code}`)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "rooms", filter: `code=eq.${code}` },
+          (payload) => {
+            const next = payload.new ?? null;
+            if (next) {
+              if (payload.commit_timestamp) {
+                window.__serverTimeOffset = new Date(payload.commit_timestamp).getTime() - Date.now();
+              }
+              setRoom(next);
             }
-            setRoom(next);
           }
-        })
-      .on("postgres_changes", { event: "*", schema: "public", table: "room_players" },
-        (payload) => {
-          const next = payload.new;
-          if (next) {
-            setPlayers(prev => {
-              if (!prev.find(p => p.id === next.id)) return [...prev, next].sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at));
-              return prev.map(p => p.id === next.id ? next : p);
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${r.id}` },
+          (payload) => {
+            if (payload.eventType === "DELETE") {
+              const removedId = payload.old?.id;
+              if (removedId) {
+                setPlayers((prev) => prev.filter((p) => p.id !== removedId));
+              }
+              return;
+            }
+            const next = payload.new;
+            if (next && next.room_id === r.id) {
+              setPlayers((prev) => {
+                if (!prev.find((p) => p.id === next.id)) {
+                  return [...prev, next].sort((a, b) => new Date(a.joined_at) - new Date(b.joined_at));
+                }
+                return prev.map((p) => (p.id === next.id ? next : p));
+              });
+            }
+          }
+        )
+        .on("broadcast", { event: "heartbeat" }, ({ payload }) => {
+          if (payload?.sessionId && payload.sessionId !== sessionId) {
+            lastPeerHeartbeatRef.current = Date.now();
+            setDisconnectGrace((prev) => {
+              if (prev) {
+                setGraceSecondsLeft(15);
+                toast.success("Opponent reconnected! Resuming match.");
+                return false;
+              }
+              return false;
             });
           }
         })
-      .on("broadcast", { event: "heartbeat" }, ({ payload }) => {
-        if (payload?.sessionId && payload.sessionId !== sessionId) {
-          lastPeerHeartbeatRef.current = Date.now();
-          setDisconnectGrace((prev) => {
-            if (prev) {
-              setGraceSecondsLeft(15);
-              toast.success("Opponent reconnected! Resuming match.");
-              return false;
-            }
-            return false;
-          });
-        }
-      })
-      .subscribe();
-    channelRef.current = channel;
-    return () => { active = false; supabase.removeChannel(channel); channelRef.current = null; };
+        .subscribe();
+
+      channelRef.current = channel;
+    })();
+
+    return () => {
+      active = false;
+      if (channel) supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
   }, [code, sessionId]);
 
   const me = useMemo(() => players.find((p) => p.session_id === sessionId) ?? null, [players, sessionId]);
@@ -368,32 +401,58 @@ const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
     const [unlocked, setUnlocked] = useState(false);
     const [progress, setProgress] = useState([]);
     const [errors, setErrors] = useState(0);
-
-    useEffect(() => {
-      if (me && progress.length === 0 && me.steps?.length > 0) {
-        setProgress(me.steps);
-      }
-      if (me && errors === 0 && (me.errors || 0) > 0) {
-        setErrors(me.errors);
-      }
-    }, [me, errors, progress.length]);
     const [solved, setSolved] = useState(false);
     const [flash, setFlash] = useState(null);
     const lastErrSync = useRef(0);
     const [usedIndices, setUsedIndices] = useState([]);
 
+    // Restore mid-round progress & errors if player refreshes after countdown finishes
+    useEffect(() => {
+      if (!me || !puzzle) return;
+      if (unlocked && !solved && progress.length === 0) {
+        const restored =
+          typeof me.steps === "number" && me.steps > 0
+            ? puzzle.sequence.slice(0, Math.min(me.steps, puzzle.sequence.length))
+            : Array.isArray(me.steps) && me.steps.length > 0
+              ? me.steps
+              : null;
+        if (restored) {
+          const restoredIndices = [];
+          for (const sym of restored) {
+            const idx = puzzle.inventory.findIndex(
+              (invSym, i) => invSym === sym && !restoredIndices.includes(i)
+            );
+            if (idx !== -1) restoredIndices.push(idx);
+          }
+          setProgress(restored);
+          setUsedIndices(restoredIndices);
+        }
+      }
+      if (errors === 0 && (me.errors || 0) > 0) {
+        setErrors(me.errors);
+      }
+    }, [me, puzzle, unlocked, solved, errors, progress.length]);
+
     useEffect(() => {
       if (!room.started_at) return;
       const targetMs = new Date(room.started_at).getTime();
       let raf = 0;
+      let lockedForCountdown = false;
       const tick = () => {
         const offset = window.__serverTimeOffset || 0;
         const currentMs = Date.now() + offset;
         const remain = Math.max(0, targetMs - currentMs);
         const secs = Math.ceil(remain / 1000);
         setCountdownLeft(secs);
-        if (remain <= 0) setUnlocked(true);
-        else raf = requestAnimationFrame(tick);
+        if (remain <= 0) {
+          setUnlocked(true);
+        } else {
+          if (!lockedForCountdown) {
+            setUnlocked(false);
+            lockedForCountdown = true;
+          }
+          raf = requestAnimationFrame(tick);
+        }
       };
       tick();
       return () => cancelAnimationFrame(raf);
@@ -610,8 +669,10 @@ const THEME_COLORS = ["var(--cyan)", "var(--magenta)", "var(--violet)"];
       return () => window.removeEventListener('resize', handleResize);
     }, []);
 
+    const recordedRef = useRef(false);
     useEffect(() => {
-      if (!me || !winning) return;
+      if (!me?.nickname || !winning || recordedRef.current) return;
+      recordedRef.current = true;
       const matchResult = draw ? "DRAW" : youWon ? "WIN" : "LOSS";
       const efficiency = Math.max(0, 100 - (me.errors || 0) * 5);
 
