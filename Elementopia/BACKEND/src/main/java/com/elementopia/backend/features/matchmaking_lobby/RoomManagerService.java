@@ -1,6 +1,7 @@
 package com.elementopia.backend.features.matchmaking_lobby;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 import java.util.Random;
 
@@ -23,15 +24,24 @@ public class RoomManagerService {
         return sessionRepository.save(newSession);
     }
 
+    @Transactional
     public boolean joinLobby(String roomCode, String guestNickname) {
-        Optional<MatchSession> sessionOpt = sessionRepository.findById(roomCode.toUpperCase());
+        if (roomCode == null || guestNickname == null || guestNickname.trim().isEmpty()) {
+            return false;
+        }
+
+        String normalizedCode = roomCode.trim().toUpperCase();
+        String trimmedGuest = guestNickname.trim();
+        Optional<MatchSession> sessionOpt = sessionRepository.findByRoomCodeForUpdate(normalizedCode);
 
         if (sessionOpt.isPresent()) {
             MatchSession session = sessionOpt.get();
 
-            // Verify the room is actually waiting for a second player
-            if ("WAITING".equals(session.getStatus()) && session.getGuestNickname() == null) {
-                session.setGuestNickname(guestNickname);
+            // Enforce strict 1v1 capacity: room must be WAITING, have no guest yet, and reject duplicate host join
+            if ("WAITING".equals(session.getStatus())
+                    && session.getGuestNickname() == null
+                    && !trimmedGuest.equalsIgnoreCase(session.getHostNickname())) {
+                session.setGuestNickname(trimmedGuest);
                 session.setStatus("IN_PROGRESS");
                 sessionRepository.save(session);
                 return true;

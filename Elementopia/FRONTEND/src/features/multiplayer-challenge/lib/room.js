@@ -118,14 +118,35 @@ export async function joinRoom(code, nickname) {
   // Auto-balance: fill team B first until equal, then balance.
   const team = teamB < room.team_size && teamB <= teamA ? "B" : "A";
 
-  const { error: insErr } = await supabase.from("room_players").insert({
-    room_id: room.id,
-    session_id: sessionId,
-    nickname: finalNick,
-    team,
-    is_host: false,
-  });
+  const { data: inserted, error: insErr } = await supabase
+    .from("room_players")
+    .insert({
+      room_id: room.id,
+      session_id: sessionId,
+      nickname: finalNick,
+      team,
+      is_host: false,
+    })
+    .select("id, session_id, created_at")
+    .single();
   if (insErr) throw insErr;
+
+  // Deterministic post-insert capacity verification to prevent concurrent race-condition overflows
+  const { data: orderedPlayers, error: verifyErr } = await supabase
+    .from("room_players")
+    .select("id, session_id")
+    .eq("room_id", room.id)
+    .order("created_at", { ascending: true })
+    .order("id", { ascending: true });
+
+  if (!verifyErr && orderedPlayers) {
+    const admittedIds = new Set(orderedPlayers.slice(0, maxCapacity).map((p) => p.id));
+    if (!admittedIds.has(inserted.id)) {
+      await supabase.from("room_players").delete().eq("id", inserted.id);
+      throw new Error("Room is full! 1v1 duel already has 2 participants.");
+    }
+  }
+
   return room;
 }
 
