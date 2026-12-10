@@ -127,7 +127,7 @@ export async function joinRoom(code, nickname) {
       team,
       is_host: false,
     })
-    .select("id, session_id, created_at")
+    .select("id, session_id, joined_at")
     .single();
   if (insErr) throw insErr;
 
@@ -136,7 +136,7 @@ export async function joinRoom(code, nickname) {
     .from("room_players")
     .select("id, session_id")
     .eq("room_id", room.id)
-    .order("created_at", { ascending: true })
+    .order("joined_at", { ascending: true })
     .order("id", { ascending: true });
 
   if (!verifyErr && orderedPlayers) {
